@@ -1,9 +1,7 @@
 /**
  * File : 0010_SendAutomaticReminder.js
  *
- * This file is used to send automatic reminders via email
- * using Automatic Payment Reminder System (ARPS). Uses admin
- * rights and privilidges.
+ * This file is used to send automatic reminders via email using Automatic Payment Reminder System (ARPS). Uses admin rights and privilidges.
  *
  * Must have feature flags enabled for this feature.
  */
@@ -72,18 +70,31 @@ export const handler = async (event) => {
       // doubles down as validation
       const propertyDetails = await fetchPropertyDetails(propertyId, email);
 
-      // allows to send lease renewal message to client
       if (tenant?.isAutoRenewPolicySet) {
         console.debug(Constants.ARPSTenantAutoRenewPolicyDetected);
 
         const autoRenewOn = tenant?.autoRenewDays;
         const reminders = ARPSReminderSettings.AutoRenewLeaseReminderDays;
-        const updatedReminders = [...reminders, autoRenewOn];
-        const shouldSendAutoRenewReminder = updatedReminders.includes(diffDays);
+        // send notices at 7, 3 and on the day of autoRenew policy
+        const shouldEmailLeaseOptions = [
+          autoRenewOn,
+          Math.abs(autoRenewOn + 7),
+          Math.abs(autoRenewOn + 3),
+        ].includes(diffDays);
 
-        if (shouldSendAutoRenewReminder) {
+        if (shouldEmailLeaseOptions) {
           console.debug(Constants.ARPSAutoRenewReminderInit);
           await processEmailSvcForAutoRenew({
+            ...propertyDetails,
+            ...tenant,
+          }).catch((err) => console.debug(Constants.EmailFailedResponse, err));
+        }
+
+        // email actual lease paperwork to tenant
+        const shouldEmailLeasePaperwork = [...reminders].includes(diffDays);
+        if (shouldEmailLeasePaperwork) {
+          console.debug(Constants.ARPSAutoRenewProcessPaperwork);
+          await processEmailSvcForLeaseRenewal({
             ...propertyDetails,
             ...tenant,
           }).catch((err) => console.debug(Constants.EmailFailedResponse, err));
@@ -220,10 +231,39 @@ const rentRecordExistsFn = async (propertyId, nextMonthStr) => {
   return false;
 };
 
-// processEmailSvcForAutoRenew ...
-// defines a function that is used to process data to the email service
+const processEmailSvcForLeaseRenewal = async (data) => {
+  const tenantEmail = data?.email;
+  const propertyAddress = data?.propertyAddress;
+  const generatedMsg = generatedAutoRenewLeaseEmail(data);
+
+  const response = await fetch(
+    `${process.env.SITE_URL}/.netlify/functions/0001_SendCustomEmail`,
+    {
+      method: "POST",
+      headers: {
+        ...populateCorsHeaders(),
+        "x-api-key": IntegrationKey,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        to: tenantEmail,
+        subject: `Request of lease signature for property at ${propertyAddress}`,
+        text: generatedMsg,
+      }),
+    },
+  );
+
+  if (!response.ok) {
+    console.debug(
+      "unable to send email notification from stripe webhook handler.",
+    );
+    // eat the exception
+    return;
+  }
+};
+
 const processEmailSvcForAutoRenew = async (data) => {
-  const generatedMsg = generateMsgForAutoRenewLease(data);
+  const generatedMsg = generatedAutoRenewReminderEmail(data);
 
   const response = await fetch(
     `${process.env.SITE_URL}/.netlify/functions/0001_SendCustomEmail`,
@@ -246,14 +286,46 @@ const processEmailSvcForAutoRenew = async (data) => {
     console.debug(
       "unable to send email notification from stripe webhook handler.",
     );
-    // eat the exception
     return;
   }
 };
 
-// generateMsgForAutoRenewLease ...
-// defines a function that is used to generate message body text based on the data.
-const generateMsgForAutoRenewLease = (data) => {
+// lease email
+const generatedAutoRenewLeaseEmail = (data) => {
+  const propertyAddress = data?.address;
+  const leaseExpiryDate = data?.endDate;
+
+  const draftMessage = `
+To the current tenants residing at property ${propertyAddress},
+
+This letter is to inform you that your present rental residence at ${propertyAddress} is, as you may be aware, 
+subject to a lease that is set to expire on ${leaseExpiryDate}.
+
+Please review the changes in the lease option, as stipulated in your existing lease agreement.
+
+● One-Year Lease Renewal:
+
+Opting for a one-year lease renewal will result in change of rent to ${Number(data?.rent) + Number(data.rentIncrement)}. 
+This fixed-term option offers stability and predictability for the upcoming year.
+
+Please contact the landlord at ${data?.emergencyContactNumber} or via email ${data?.ownerEmail} for any further queries.
+
+Please be advised that all other terms of your original rental agreement remain in effect.
+
+We value your tenancy and look forward to continuing our positive landlord-tenant relationship.
+
+Regards,
+ARPS Admin on behalf of ${data?.ownerEmail}
+
+This is an auto-generated email. Please do not reply to this email.
+
+`;
+
+  return draftMessage;
+};
+
+// reminder email
+const generatedAutoRenewReminderEmail = (data) => {
   const unit = data?.term.endsWith("y") ? "year" : "month";
   const leaseEndDate = dayjs(data?.startDate)
     .add(parseInt(data?.term), unit)
@@ -285,8 +357,7 @@ the landlord at ${data?.emergencyContactNumber} or via email ${data?.ownerEmail}
 
 Please be advised that all other terms of your original rental agreement remain in effect.
 
-We value your tenancy and look forward to continuing our positive landlord-tenant
-relationship.
+We value your tenancy and look forward to continuing our positive landlord-tenant relationship.
 
 Regards,
 ARPS Admin on behalf of ${data?.ownerEmail}

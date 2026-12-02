@@ -36,6 +36,8 @@ export const Constants = {
     "Auto renew policy is detected. Validating request.",
   ARPSAutoRenewReminderInit:
     "Tenant has interest in auto renewal for rent, processing",
+  ARPSAutoRenewProcessPaperwork:
+    "Found match for auto renew lease paperwork. Processing lease paperwork",
   ARPSMetadataFoundMessage: "Metadata detected. Registering email service",
   ARPSWebhookHandlerFailed:
     "Failed to update database with details from webhook handler",

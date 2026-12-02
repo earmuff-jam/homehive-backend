@@ -6,20 +6,46 @@
  *
  * Must have feature flags enabled
  */
-import { Constants } from "./utils/constants";
-import {
-  StripeOnetimePaymentEnumValue,
-  generateOnetimePaymentChargeNotification,
-  populateCorsHeaders,
-  validateRequest,
-} from "./utils/utils";
-import Stripe from "stripe";
+import { Constants, STRIPE_ONETIME_PAYMENT_TYPE } from "./utils/constants";
+import { getStripeConfig } from "./utils/getStripeConfig";
+import { populateCorsHeaders } from "./utils/populateCorsHeaders";
+import { processEmailSvc } from "./utils/processEmailSvc";
+import { validateRequest } from "./utils/validateRequest";
 
-const IntegrationKey = process.env.INTEGRATION_KEY;
+const stripe = getStripeConfig();
 
-const stripe = new Stripe(process.env.STRIPE_SECRET_KEY, {
-  apiVersion: process.env.STRIPE_API_VERSION,
-});
+const populateEmailMsg = (cost, link) => {
+  if (!cost || !link) {
+    console.debug(Constants.MissingRequiredFields);
+    return {
+      subject: "",
+      text: "",
+    };
+  }
+
+  const draftText = `
+  Hi there,
+  
+  Attached is your notification of one time charge for ${cost}. 
+  
+  Please ensure that all information is valid and correct.
+
+  One time cost: $${cost}
+  Payment Link: ${link}
+
+  Please note that some transaction take couple of days to process fully.
+
+  Thank you,
+  Earmuffjam LLC
+
+  This is an auto-generated email. Please do not reply to this email.
+  `;
+
+  return {
+    subject: "One time payment request",
+    text: draftText,
+  };
+};
 
 export const handler = async (event) => {
   const isValidRequest = validateRequest(event.headers["x-api-key"]);
@@ -117,7 +143,7 @@ export const handler = async (event) => {
         createdBy,
         rentAmount,
         note: note, // description of charge
-        customEventType: StripeOnetimePaymentEnumValue,
+        customEventType: STRIPE_ONETIME_PAYMENT_TYPE,
       },
       payment_intent_data: {
         transfer_data: {
@@ -130,43 +156,13 @@ export const handler = async (event) => {
     console.debug(Constants.StripeOneTimePaymentMsgSuccess);
 
     if (session?.url) {
-      // send email notification here
-      const { subject, text } = generateOnetimePaymentChargeNotification(
-        rentAmount,
-        session.url,
-      );
+      const { subject, text } = populateEmailMsg(rentAmount, session.url);
 
-      const response = await fetch(
-        `${process.env.SITE_URL}/.netlify/functions/0001_SendCustomEmail`,
-        {
-          method: "POST",
-          headers: {
-            "x-api-key": IntegrationKey,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            to: tenantEmail,
-            subject,
-            text,
-          }),
-        },
-      );
-
-      if (!response.ok) {
-        console.debug(Constants.FailedToSendEmailNotification);
-        const body = await response.text();
-        console.debug("Email fn status:", response.status);
-        console.debug("Email fn body:", body);
-
-        return {
-          statusCode: 500,
-          headers: {
-            ...populateCorsHeaders(),
-            "Content-Type": "application/json",
-          },
-          body: Constants.FailedToSendEmailNotification,
-        };
-      }
+      await processEmailSvc({
+        toEmail: tenantEmail,
+        subject: subject,
+        bodyMsgText: text,
+      });
     }
 
     return {

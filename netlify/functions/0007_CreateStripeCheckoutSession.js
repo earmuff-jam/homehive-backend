@@ -5,13 +5,12 @@
  *
  * Must have feature flags enabled for this feature.
  */
-import { Constants } from "./utils/constants";
-import { populateCorsHeaders, validateRequest } from "./utils/utils";
-import Stripe from "stripe";
+import { Constants, RENT_SETTINGS_BASE_URI } from "./utils/constants";
+import { getStripeConfig } from "./utils/getStripeConfig";
+import { populateCorsHeaders } from "./utils/populateCorsHeaders";
+import { validateRequest } from "./utils/validateRequest";
 
-const stripe = new Stripe(process.env.STRIPE_SECRET_KEY, {
-  apiVersion: process.env.STRIPE_API_VERSION,
-});
+const stripe = getStripeConfig();
 
 export const handler = async (event) => {
   const isValidRequest = validateRequest(event.headers["x-api-key"]);
@@ -126,9 +125,9 @@ export const handler = async (event) => {
       },
       success_url:
         process.env.BASE_SERVICE_URL +
-        "/rent/rental?success=1" +
+        RENT_SETTINGS_BASE_URI.Success +
         "&session_id={CHECKOUT_SESSION_ID}",
-      cancel_url: process.env.BASE_SERVICE_URL + "/rent/rental?refresh=1",
+      cancel_url: process.env.BASE_SERVICE_URL + RENT_SETTINGS_BASE_URI.Refresh,
       payment_intent_data: {
         transfer_data: {
           // transfer payment to correct owner

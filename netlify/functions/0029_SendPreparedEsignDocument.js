@@ -8,13 +8,11 @@
  */
 import dayjs from "dayjs";
 
-import { Constants } from "./utils/constants";
-import {
-  EsignTokenPriceMap,
-  initializeFirebase,
-  populateCorsHeaders,
-  validateRequest,
-} from "./utils/utils";
+import { Constants, ESIGN_TOKEN_CONFIG } from "./utils/constants";
+import { getFirebaseConfig } from "./utils/getFirebaseConfig";
+import { populateCorsHeaders } from "./utils/populateCorsHeaders";
+import { processEmailSvc } from "./utils/processEmailSvc";
+import { validateRequest } from "./utils/validateRequest";
 import { TurboSign } from "@turbodocx/sdk";
 import Busboy from "busboy";
 import fs from "fs";
@@ -25,7 +23,6 @@ const EsignOrgId = process.env.ESIGN_ORG_ID;
 const EsignApiKey = process.env.ESIGN_API_KEY;
 
 const isDevEnv = process.env.DEV_ENV === "true";
-const IntegrationKey = process.env.INTEGRATION_KEY;
 
 export const handler = async (event) => {
   const isValidRequest = validateRequest(event.headers["x-api-key"]);
@@ -244,7 +241,7 @@ export const handler = async (event) => {
 const validateETTSToken = async (stripeCustomerEmail) => {
   try {
     console.debug(Constants.StripeETSSValidateTokenInit);
-    const db = initializeFirebase(isDevEnv);
+    const db = getFirebaseConfig(isDevEnv);
     const snapshot = await db
       .collection("etssPayments")
       .where("stripeCustomerEmail", "==", stripeCustomerEmail)
@@ -280,7 +277,7 @@ const validateETTSToken = async (stripeCustomerEmail) => {
 const consumeETSSToken = async (data) => {
   try {
     console.debug(Constants.StripeETSSConsumeTokenInit);
-    const db = initializeFirebase(isDevEnv);
+    const db = getFirebaseConfig(isDevEnv);
 
     const docRef = await db.collection("etssPayments").add({
       consumedTokens: data?.consumedTokens ?? 1, // default to 1 if not provided
@@ -301,10 +298,16 @@ const consumeETSSToken = async (data) => {
       `${Constants.ETSSTokenConsumedSuccessfully} | docId: ${docRef.id}`,
     );
 
-    processEmailService({
-      ...data,
-      consumedTokens: data?.consumedTokens ?? 1,
-    }).catch((err) => console.debug(Constants.EmailFailedResponse, err));
+    const generatedMsg = generateMessageBody(
+      data?.consumedTokens,
+      ESIGN_TOKEN_CONFIG.EsignTokenPriceMap.BASIC,
+    );
+
+    await processEmailSvc({
+      toEmail: data?.stripeCustomerEmail,
+      subject: "Notification of consumed tokens",
+      bodyMsgText: generatedMsg,
+    });
 
     return {
       success: true,
@@ -313,7 +316,6 @@ const consumeETSSToken = async (data) => {
     };
   } catch (err) {
     console.debug(Constants.FailedToProcessDocument, err);
-
     return {
       success: false,
       error: err.message,
@@ -321,44 +323,6 @@ const consumeETSSToken = async (data) => {
   }
 };
 
-// processEmailService ...
-// defines a function that is used to process data to the email service
-const processEmailService = async (data) => {
-  const generatedMsg = generateMessageBody(
-    data?.consumedTokens,
-    EsignTokenPriceMap.BASIC, // basic token to ack 1 token per activity
-  );
-
-  const response = await fetch(
-    `${process.env.SITE_URL}/.netlify/functions/0001_SendCustomEmail`,
-    {
-      method: "POST",
-      headers: {
-        ...populateCorsHeaders(),
-        "x-api-key": IntegrationKey,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        to: data?.stripeCustomerEmail,
-        subject: "Notification of consumed tokens",
-        text: generatedMsg,
-      }),
-    },
-  );
-
-  if (!response.ok) {
-    console.debug(
-      "unable to send email notification from stripe webhook handler.",
-    );
-    // eat the exception
-    return;
-  }
-};
-
-// generateMessageBody ...
-// defines a function that is used to generate message body text for ETSS handler
-// used to populate email notification. tokenCost is basic token from EsignTokenPriceMap
-// since we do not have ability to consume multiple tokens at this time.
 const generateMessageBody = (tokens, tokenCost) => {
   const draftMessage = `
 Dear customer,

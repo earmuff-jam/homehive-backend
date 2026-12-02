@@ -1,16 +1,15 @@
 /**
  * File : 0001_SendCustomEmail.js
- * Netlify Function to send emails using MailerSend (no templates).
+ * This file is used to send email using MailerSend
  */
 import { Constants } from "./utils/constants";
-import { populateCorsHeaders, validateRequest } from "./utils/utils";
-import { EmailParams, MailerSend, Recipient, Sender } from "mailersend";
+import { getEmailConfig, getSenderEmail } from "./utils/getEmailConfig";
+import { populateCorsHeaders } from "./utils/populateCorsHeaders";
+import { validateRequest } from "./utils/validateRequest";
+import { EmailParams, Recipient } from "mailersend";
 
-const sentFrom = new Sender(process.env.MAILERSEND_FROM_EMAIL);
-
-const mailerSend = new MailerSend({
-  apiKey: process.env.MAILERSEND_API_KEY,
-});
+const mailerSend = getEmailConfig();
+const senderEmail = getSenderEmail();
 
 export const handler = async (event) => {
   const isValidRequest = validateRequest(event.headers["x-api-key"]);
@@ -79,7 +78,7 @@ export const handler = async (event) => {
     });
 
     const emailParams = new EmailParams()
-      .setFrom(sentFrom)
+      .setFrom(senderEmail)
       .setTo(recipients)
       .setCc(ccRecipients)
       .setBcc(bccRecipients)

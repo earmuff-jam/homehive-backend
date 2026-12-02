@@ -1,47 +1,83 @@
-// Constants ...
-// defines function that is used for global constants
+export const APP_SUBSCRIPTION_TYPES = {
+  Monthly: {
+    Starter: "Monthly Starter Plan",
+    Professional: "Monthly Professional Plan",
+    Enterprise: "Monthly Enterprise Plan",
+  },
+};
+
+export const APP_ROLES = {
+  User: "USER",
+  Admin: "ADMIN",
+  Owner: "OWNER",
+  Tenant: "TENANT",
+};
+
+export const ARPS_CONFIG = {
+  RentReminderDays: [7, 3, 1, 0],
+  AutoRenewLeaseReminderDays: [60, 30, 15],
+  AutoImageCleanupDays: 90,
+};
+
+export const ESIGN_TOKEN_CONFIG = {
+  EsignTokenPriceMap: {
+    BASIC: 4.99,
+    PREMIUM: 6.99,
+    ULTRA: 9.99,
+  },
+  EsignCreditLabel: {
+    BASIC: 1,
+    PREMIUM: 2,
+    ULTRA: 5,
+  },
+};
+
+export const ETSS_EVENT_TYPE = "esign-token";
+export const STRIPE_ONETIME_PAYMENT_TYPE = "onetime.payment";
+
+export const RENT_SETTINGS_BASE_URI = {
+  Success: "/rent/settings?success=1",
+  Refresh: "/rent/settings?refresh=1",
+};
+
 export const Constants = {
-  // Environment message
-  IsDevEnv: "In development environment instance",
-  IsGroqDevEnv: "Running development environment for Raspy AI",
+  // Stripe log messages
+  StripePaymentNotificationSuccess: "Payment successful. Processing email svc",
+  StripeWebhookHandlerError:
+    "Failed to update database with details from webhook",
 
-  ARPSAdminSystemUpdator: "ARPS SYSTEM",
+  // Esign log messages
 
-  // Raspy AI related message
-  RaspyDevEnvDetected: "Detected dev environment. Using predefined responses",
-  RaspyUserIntentDetected:
-    "Attempting to retrieve intent for requested message",
-  RaspyPropertyOverviewIntentDetected:
-    "Found message with intent related to property overview.",
-  RaspyOtherIntentDetected: "Found message with intent noted as other.",
-  RaspyErrorMessage: "Unable to fetch requested information from Raspy. ",
+  // ARPS log messages
+  ARPSAdminSystemUpdator: "ARPS: System Updator",
+  ARPSMissingRequiredFields:
+    "ARPS: Missing fields for selected tenant. Skipping",
+  ARPSRentRecordExists: "ARPS: Found a matching rent record. Skipping",
+  ARPSEmailServiceInvalidPropertyFound:
+    "ARPS: Invalid property details detected",
+  ARPSProcessingEmailSvc: "ARPS: Processing email service",
+  ARPSRentDueDetected: "ARPS: Found rent due for selected tenant",
+  ARPSRentOverDueDetected: "ARPS: Found overdue rent for selected tenant",
+  ARPSTenantProrationPeriod:
+    "ARPS: Tenant is under proration period, start date begins at a later date. Skipping",
+  ARPSAutoRenewPolicyDetected:
+    "ARPS: Found auto renew policy for selected tenant",
+  ARPSAutoEmailLeaseOptions: "ARPS: Emailing lease options to selected tenant",
+  ARPSAutoRenewProcessPaperwork:
+    "ARPS: Found match for auto renew lease paperwork. Processing lease paperwork",
+  ARPSInvalidEsignMetadataFound: "ARPS: Invalid esign metadata found",
+  ARPSEsignDocumentNotFound: "ARPS: Esign document cannot be found",
+  ARPSEsignLeaseDocError: "ARPS: Esign Lease document cannot be sent",
 
-  // Email Service related messages
+  // Common log messages
   EmailSuccessResponse: "Successfully sent email",
-  EmailFailedResponse: "Failed to send email.",
+  EmailFailedResponse: "Failed to send email",
 
   // ARPS releted messages
-  ARPSMissingRequiredFields: "Missing fields for selected tenant. Skipping",
-  ARPSRentRecordExists: "Found a matching rent record. Skipping",
-  ARPSEmailServiceInvalidPropertyFound: "Invalid property details detected.",
-  ARPSEmailServiceRequiredFieldsFound:
-    "Found required fields to process email. Starting email service.",
-  ARPSRentDueDetected:
-    "Found rent due for selected tenant. Registering email service",
-  ARPSRentOverDueDetected:
-    "Found overdue rent for selected tenant. Registering email service",
-  ARPSTenantProrationPeriodMsg:
-    "Tenant is under proration period, start date begins at a later date. Skipping",
-  ARPSTenantAutoRenewPolicyDetected:
-    "Auto renew policy is detected. Validating request.",
-  ARPSAutoRenewReminderInit:
-    "Tenant has interest in auto renewal for rent, processing",
-  ARPSMetadataFoundMessage: "Metadata detected. Registering email service",
-  ARPSWebhookHandlerFailed:
-    "Failed to update database with details from webhook handler",
-  ARPSCreateSigningRequestInitializedMessage:
-    "Attempting to create signing request",
-  ARPSUpdatedEsignRequest: "Updated esign request",
+
+  // TODO: we are here
+  ARPSAutoRenewPaperworkSubmitted:
+    "Auto renew policy in effect. All required documents are sent",
 
   // Esign related messages
   EsignParsingDataErrorMessage: "Error during parsing of signing request",
@@ -108,23 +144,30 @@ export const Constants = {
   StripeInvalidTokensForETSSSession:
     "Unable to send Esign document, invalid tokens",
   StripeFailedToCreateAccount: "Failed to create stripe account",
+  StripeFailedToLinkAccount: "Failed to link stripe account",
+  StripeFailedToFetchAccountStatus: "Failed to fetch stripe account status",
+  StripeFailedToFetchBankLoginLink:
+    "Failed to fetch bank login link for stripe account",
   StripeFailedToProcessPaymentConfirmation:
     "Failed to process stripe payment confirmation",
   StripeFetchRecentTransactionsInit: "Retrieving list of recent transactions",
   StripeFailedToFetchRecentTransactions:
-    "Failed to process recent transactions",
+    "Failed to fetch recent transactions from stripe",
 
+  // Stripe payment status related messages
   StripePaymentStatusCompleted: "paid",
   StripePaymentStatusManualStatus: "manual",
   StripePaymentIntentStatusCompleted: "succeeded",
 
-  // Stripe Customer Link
-  StripeCreateCustomerLinkMissingEmailMsg:
-    "problem creating customer, missing email",
-  StripeCreateCustomerLinkMissingStripeCustomerId:
-    "problem creating customer, missing stripe customer id",
-  StripeCreateCustomerLinkSuccessMsg:
-    "Processing creating stripe customer link for provided email address",
+  // Stripe customer link related messages
+  StripeCreateCustomerLinkSession: "Create session for selected customer",
+  StripeCreateCustomerLinkIdSuccess:
+    "Created new customer under stripe with id ",
+  StripeCreateCustomerLinkIdFailed:
+    "Missing customer id, creating new stripe account link",
+  StripeCreateCustomerLinkMissingEmail:
+    "Failed to create customer link, missing email address",
+  StripeCreateCustomerLinkFailed: "Failed to create stripe customer link",
 
   // Stripe One Time Payment Related Messages
   StripeCreateCustomerId:
@@ -150,6 +193,8 @@ export const Constants = {
   StripeRentalPaymentsFailed: "Failed to process rental payments from tenant",
 
   // Subscription Related Messages
+  SubscriptionListInit: "Fetching list of authorized subscriptions",
+  SubscriptionListError: "Failed to retrieve list of authorized subscriptions ",
   SubscriptionDetailsUpdatedSuccessMsg:
     "Successfully updated customer subscription details",
   SubscriptionCreatedSuccessMsg:

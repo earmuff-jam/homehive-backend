@@ -1,22 +1,16 @@
 /**
  * File : 0021_CreateStripeCustomerLink.js
  *
- * This file is used to create stripe customer link for RentApp product.
- * This function allows customers to subscribe with the RentApp product.
- * Subscribers select the price identifer and stripe handles the rest for us.
+ * This file is used to create stripe customer link for RentApp product. This function allows customers to subscribe with the RentApp product. Subscribers select the price identifer and stripe handles the rest for us.
  *
- * Must have feature flags enabled for this feature.
  */
-import { Constants } from "./utils/constants";
-import { populateCorsHeaders, validateRequest } from "./utils/utils";
-import Stripe from "stripe";
+import { Constants, RENT_SETTINGS_BASE_URI } from "./utils/constants";
+import { getStripeConfig } from "./utils/getStripeConfig";
+import { populateCorsHeaders } from "./utils/populateCorsHeaders";
+import { validateRequest } from "./utils/validateRequest";
 
-const stripe = new Stripe(process.env.STRIPE_SECRET_KEY, {
-  apiVersion: process.env.STRIPE_API_VERSION,
-});
+const stripe = getStripeConfig();
 
-// defines a handler function that allows users to create a new customer via
-// stripe for subscription services
 export const handler = async (event) => {
   const isValidRequest = validateRequest(event.headers["x-api-key"]);
   if (!isValidRequest) {
@@ -59,12 +53,13 @@ export const handler = async (event) => {
     let customerId = stripeCustomerId;
 
     if (!customerId) {
+      console.debug(Constants.StripeCreateCustomerLinkIdFailed);
       if (!email) {
-        console.debug(Constants.StripeCreateCustomerLinkMissingEmailMsg);
+        console.debug(Constants.StripeCreateCustomerLinkMissingEmail);
         return {
           statusCode: 400,
           body: JSON.stringify({
-            error: Constants.StripeCreateCustomerLinkSuccessMsg,
+            error: Constants.StripeCreateCustomerLinkMissingEmail,
           }),
         };
       }
@@ -74,7 +69,7 @@ export const handler = async (event) => {
       });
 
       customerId = customer.id;
-      console.debug("Created new customer with id: ", customerId);
+      console.debug(Constants.StripeCreateCustomerLinkIdSuccess, customerId);
     }
 
     const session = await stripe.checkout.sessions.create({
@@ -87,8 +82,9 @@ export const handler = async (event) => {
           quantity: 1,
         },
       ],
-      success_url: process.env.BASE_SERVICE_URL + "/rent/settings?success=1",
-      cancel_url: process.env.BASE_SERVICE_URL + "/rent/settings?refresh=1",
+      success_url:
+        process.env.BASE_SERVICE_URL + RENT_SETTINGS_BASE_URI.Success,
+      cancel_url: process.env.BASE_SERVICE_URL + RENT_SETTINGS_BASE_URI.Refresh,
       metadata: {
         customer_email: email, // customer_email for stripe metadata
         userId,
@@ -99,7 +95,7 @@ export const handler = async (event) => {
       },
     });
 
-    console.debug("Created session for customer successfully.");
+    console.debug(Constants.StripeCreateCustomerLinkSession);
     return {
       statusCode: 200,
       body: JSON.stringify({
@@ -107,7 +103,7 @@ export const handler = async (event) => {
       }),
     };
   } catch (err) {
-    console.debug("Unable to create stripe customer link. Error: ", err);
+    console.debug(Constants.StripeCreateCustomerLinkFailed, err);
     return {
       statusCode: 500,
       body: JSON.stringify({ error: err.message }),

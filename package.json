@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "lint": "eslint .",
+    "lintFix": "eslint . --fix",
     "prettierw": "prettier --write .",
     "prettierc": "prettier --check .",
     "debug": "netlify dev --inspect",

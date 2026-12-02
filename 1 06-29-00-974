@@ -1,0 +1,21 @@
+Updated ARPS handler
+
+- Updated handler to support auto renew policy email propogation throughout the system.
+- Added seperate handler for test and prod env with Admin and Integration keys
+- Changed execution from query string params to post body for security
+
+
+
+# Please enter the commit message for your changes. Lines starting
+# with '#' will be ignored, and an empty message aborts the commit.
+#
+# Date:      Fri Apr 17 22:08:57 2026 -0500
+#
+# On branch 314-adjust-arps-handler
+# Your branch is up to date with 'origin/314-adjust-arps-handler'.
+#
+# Changes to be committed:
+#	modified:   .github/workflows/rental_reminders.yml
+#	modified:   netlify/functions/0010_send_automatic_reminders.js
+#	modified:   netlify/functions/utils/constants.js
+#

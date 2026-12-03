@@ -44,6 +44,9 @@ export const Constants = {
   ARPSCreateSigningRequestInitializedMessage:
     "Attempting to create signing request",
   ARPSUpdatedEsignRequest: "Updated esign request",
+  InvalidEsignDocumentFound: "Invalid esign document found",
+  ARPSAutoRenewPaperworkSubmitted:
+    "Auto renew policy in effect. All required documents are sent",
 
   // Esign related messages
   EsignParsingDataErrorMessage: "Error during parsing of signing request",

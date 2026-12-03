@@ -54,7 +54,7 @@ export const handler = async (event) => {
 
       if (!propertyId || !startDate || !email) {
         console.debug(Constants.ARPSMissingRequiredFields);
-        break; // eat the exception; does not send notification
+        break;
       }
 
       // prevent ARPS if tenant is in proration period
@@ -66,7 +66,6 @@ export const handler = async (event) => {
       const upcommingDueDate = dayjs().date(dayjs(startDate).date());
       const diffDays = upcommingDueDate.diff(today, "day");
 
-      // doubles down as validation
       const propertyDetails = await fetchPropertyDetails(propertyId, email);
 
       if (tenant?.isAutoRenewPolicySet) {
@@ -83,29 +82,37 @@ export const handler = async (event) => {
 
         if (shouldEmailLeaseOptions) {
           console.debug(Constants.ARPSAutoRenewReminderInit);
-          await processEmailSvcForAutoRenew({
-            ...propertyDetails,
-            ...tenant,
+          await processEmailSvcForLeaseOptions({
+            tenantDetails: tenant,
+            propertyDetails: propertyDetails,
           }).catch((err) => console.debug(Constants.EmailFailedResponse, err));
         }
 
         // email actual lease paperwork to tenant
         const shouldEmailLeasePaperwork = [...reminders].includes(diffDays);
         if (shouldEmailLeasePaperwork) {
+          const savedLeasePaperwork = await fetchLeaseDocByPropertyCreatorId(
+            propertyDetails?.createdBy,
+          ).catch((err) =>
+            console.debug(Constants.InvalidEsignDocumentFound, err),
+          );
           console.debug(Constants.ARPSAutoRenewProcessPaperwork);
           await processEmailSvcForLeaseRenewal({
-            ...propertyDetails,
-            ...tenant,
+            tenantDetails: tenant,
+            propertyDetails: propertyDetails,
+            esignDoc: savedLeasePaperwork,
           }).catch((err) => console.debug(Constants.EmailFailedResponse, err));
+
+          console.debug(Constants.ARPSAutoRenewPaperworkSubmitted);
         }
       }
 
-      const rentRecordExists = await rentRecordExistsFn(
+      const isRentPaid = await isCurrentMonthRentPaid(
         propertyId,
         upcommingDueDate.format("MMMM"),
       );
 
-      if (rentRecordExists) {
+      if (isRentPaid) {
         console.debug(Constants.ARPSRentRecordExists);
         continue;
       }
@@ -184,10 +191,8 @@ export const handler = async (event) => {
   }
 };
 
-// fetchPropertyDetails ...
-// defines a custom handler function for specific ARPS requests only
 const fetchPropertyDetails = async (propertyId, activeTenantEmail) => {
-  const propertySnapshot = await db
+  const propertySnapshots = await db
     .collection("properties")
     .where("isDeleted", "==", false)
     .where("id", "==", propertyId)
@@ -195,7 +200,7 @@ const fetchPropertyDetails = async (propertyId, activeTenantEmail) => {
     .limit(1)
     .get();
 
-  const propertyDoc = propertySnapshot.docs[0];
+  const propertyDoc = propertySnapshots.docs[0];
   if (!propertyDoc) {
     console.debug(Constants.ARPSEmailServiceInvalidPropertyFound);
     throw new Error(Constants.ARPSEmailServiceInvalidPropertyFound);
@@ -203,10 +208,23 @@ const fetchPropertyDetails = async (propertyId, activeTenantEmail) => {
   return propertyDoc.data();
 };
 
-// rentRecordExistsFn ...
-// defines a function to verify if an existing rent record exists
-// by checking if this current month has been paid off
-const rentRecordExistsFn = async (propertyId, nextMonthStr) => {
+const fetchLeaseDocByPropertyCreatorId = async (creatorId) => {
+  const esignSnapshots = await db
+    .collection("esign")
+    .where("createdBy", "==", creatorId)
+    .orderBy("createdAt", "desc")
+    .limit(1)
+    .get();
+
+  const esignDoc = esignSnapshots.docs[0];
+  if (!esignDoc) {
+    console.debug(Constants.InvalidEsignDocumentFound);
+    throw new Error(Constants.InvalidEsignDocumentFound);
+  }
+  return esignDoc.data();
+};
+
+const isCurrentMonthRentPaid = async (propertyId, nextMonthStr) => {
   const rentSnapshot = await db
     .collection("rents")
     .where("propertyId", "==", propertyId)
@@ -230,40 +248,81 @@ const rentRecordExistsFn = async (propertyId, nextMonthStr) => {
   return false;
 };
 
-const processEmailSvcForLeaseRenewal = async (data) => {
-  const tenantEmail = data?.email;
-  const propertyAddress = data?.propertyAddress;
-  const generatedMsg = generatedAutoRenewLeaseEmail(data);
+const processEmailSvcForLeaseRenewal = async ({
+  tenantDetails,
+  propertyDetails,
+  esignDoc,
+}) => {
+  const {
+    propertyAddress,
+    leaseExpiryDate,
+    rent,
+    rentIncrement,
+    emergencyContactNumber,
+    ownerEmail,
+  } = propertyDetails;
 
-  const response = await fetch(
-    `${process.env.SITE_URL}/.netlify/functions/0001_SendCustomEmail`,
-    {
-      method: "POST",
-      headers: {
-        ...populateCorsHeaders(),
-        "x-api-key": IntegrationKey,
-        "Content-Type": "application/json",
+  const tenantEmail = tenantDetails?.email;
+  const generatedLease = generateLeaseDocument({ esignDoc: esignDoc });
+
+  const generatedMsg = generateMsgForLeaseRenewal({
+    propertyAddress,
+    leaseExpiryDate,
+    rent,
+    rentIncrement,
+    emergencyContactNumber,
+    ownerEmail,
+  });
+
+  try {
+    await fetch(
+      `${process.env.SITE_URL}/.netlify/functions/0001_SendCustomEmail`,
+      {
+        method: "POST",
+        headers: {
+          ...populateCorsHeaders(),
+          "x-api-key": IntegrationKey,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          to: tenantEmail,
+          subject: `Request of lease signature for property at ${propertyAddress}`,
+          text: generatedMsg,
+        }),
       },
-      body: JSON.stringify({
-        to: tenantEmail,
-        subject: `Request of lease signature for property at ${propertyAddress}`,
-        text: generatedMsg,
-      }),
-    },
-  );
-
-  if (!response.ok) {
-    console.debug(
-      "unable to send email notification from stripe webhook handler.",
     );
-    // eat the exception
+  } catch (err) {
+    console.debug("unable to process email notification.", err);
+    return;
+  }
+
+  try {
+    const leaseNotificationResp = await fetch(
+      `${process.env.SITE_URL}/.netlify/functions/0029_SendPreparedEsignDocument`,
+      {
+        method: "POST",
+        headers: {
+          ...populateCorsHeaders(),
+          "x-api-key": IntegrationKey,
+        },
+        body: generatedLease,
+      },
+    );
+
+    return {
+      statusCode: leaseNotificationResp.status,
+      body: "200 Ok",
+    };
+  } catch (err) {
+    console.debug("unable to process requested lease paperwork.", err);
     return;
   }
 };
 
-const processEmailSvcForAutoRenew = async (data) => {
-  const generatedMsg = generatedAutoRenewReminderEmail(data);
-
+const processEmailSvcForLeaseOptions = async ({
+  tenantDetails,
+  propertyDetails,
+}) => {
   const response = await fetch(
     `${process.env.SITE_URL}/.netlify/functions/0001_SendCustomEmail`,
     {
@@ -274,9 +333,17 @@ const processEmailSvcForAutoRenew = async (data) => {
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        to: data?.email,
+        to: tenantDetails?.email,
         subject: "Notice of Expiration and Lease Renewal",
-        text: generatedMsg,
+        text: generateMsgForLeaseOptions({
+          rentalTerm: propertyDetails?.term,
+          rentalStartDate: tenantDetails?.startDate,
+          propertyAddress: propertyDetails?.propertyAddress,
+          rent: propertyDetails?.rent,
+          rentIncrement: propertyDetails?.rentIncrement,
+          emergencyContactNumber: propertyDetails?.emergencyContactNumber,
+          ownerEmail: propertyDetails?.ownerEmail,
+        }),
       }),
     },
   );
@@ -289,11 +356,18 @@ const processEmailSvcForAutoRenew = async (data) => {
   }
 };
 
-// lease email
-const generatedAutoRenewLeaseEmail = (data) => {
-  const propertyAddress = data?.address;
-  const leaseExpiryDate = data?.endDate;
+const generateLeaseDocument = ({ esignDoc }) => {
+  console.log(esignDoc);
+};
 
+const generateMsgForLeaseRenewal = ({
+  propertyAddress,
+  leaseExpiryDate,
+  rent,
+  rentIncrement,
+  emergencyContactNumber,
+  ownerEmail,
+}) => {
   const draftMessage = `
 To the current tenants residing at property ${propertyAddress},
 
@@ -304,17 +378,17 @@ Please review the changes in the lease option, as stipulated in your existing le
 
 ● One-Year Lease Renewal:
 
-Opting for a one-year lease renewal will result in change of rent to ${Number(data?.rent) + Number(data.rentIncrement)}. 
+Opting for a one-year lease renewal will result in change of rent to ${Number(rent) + Number(rentIncrement)}. 
 This fixed-term option offers stability and predictability for the upcoming year.
 
-Please contact the landlord at ${data?.emergencyContactNumber} or via email ${data?.ownerEmail} for any further queries.
+Please contact the landlord at ${emergencyContactNumber} or via email ${ownerEmail} for any further queries.
 
 Please be advised that all other terms of your original rental agreement remain in effect.
 
 We value your tenancy and look forward to continuing our positive landlord-tenant relationship.
 
 Regards,
-ARPS Admin on behalf of ${data?.ownerEmail}
+ARPS Admin on behalf of ${ownerEmail}
 
 This is an auto-generated email. Please do not reply to this email.
 
@@ -323,43 +397,45 @@ This is an auto-generated email. Please do not reply to this email.
   return draftMessage;
 };
 
-// reminder email
-const generatedAutoRenewReminderEmail = (data) => {
-  const unit = data?.term.endsWith("y") ? "year" : "month";
-  const leaseEndDate = dayjs(data?.startDate)
-    .add(parseInt(data?.term), unit)
+const generateMsgForLeaseOptions = ({
+  rentalTerm,
+  rentalStartDate,
+  propertyAddress,
+  rent,
+  rentIncrement,
+  emergencyContactNumber,
+  ownerEmail,
+}) => {
+  const unit = rentalTerm.endsWith("y") ? "year" : "month";
+  const leaseEndDate = dayjs(rentalStartDate)
+    .add(parseInt(rentalTerm), unit)
     .format("MM-DD-YYYY");
 
   const responseDeadline = leaseEndDate.add(1, "M").format("MM-DD-YYYY");
 
   const draftMessage = `
-To the current tenants residing at property ${data?.address},
+To the current tenants residing at property ${propertyAddress},
 
-This letter is to inform you that your present rental residence at ${data?.address} is, as you may be aware, 
-subject to a lease that is set to expire on ${data?.endDate}.
+This letter is to inform you that your present rental residence at ${propertyAddress} is, as you may be aware, subject to a lease that is set to expire on ${endDate}.
 
 Please review the following renewal options, as stipulated in your existing lease agreement.
 
 ● Semi-Annual Lease:
 
-If you choose to switch to a semi-annual lease, please be advised that the monthly rent will
-increase by ${data?.rentIncrement}. This option provides flexibility but comes with a higher
-monthly cost.
+If you choose to switch to a semi-annual lease, please be advised that the monthly rent will increase by ${Number(rentIncrement)}. This option provides flexibility but comes with a higher monthly cost.
 
 ● One-Year Lease Renewal:
 
-Opting for a one-year lease renewal will result in change of rent to ${Number(data?.rent) + Number(data.rentIncrement)}. 
-This fixed-term option offers stability and predictability for the upcoming year.
+Opting for a one-year lease renewal will result in change of rent to ${Number(rent) + Number(rentIncrement)}. This fixed-term option offers stability and predictability for the upcoming year.
 
-Please carefully consider the above-mentioned terms and inform us of your decision by ${responseDeadline}. Please contact  
-the landlord at ${data?.emergencyContactNumber} or via email ${data?.ownerEmail} for any further queries.
+Please carefully consider the above-mentioned terms and inform us of your decision by ${responseDeadline}. Please contact the landlord at ${emergencyContactNumber} or via email ${ownerEmail} for any further queries.
 
 Please be advised that all other terms of your original rental agreement remain in effect.
 
 We value your tenancy and look forward to continuing our positive landlord-tenant relationship.
 
 Regards,
-ARPS Admin on behalf of ${data?.ownerEmail}
+ARPS Admin on behalf of ${ownerEmail}
 
 This is an auto-generated email. Please do not reply to this email.
 
@@ -368,8 +444,6 @@ This is an auto-generated email. Please do not reply to this email.
   return draftMessage;
 };
 
-// generateRentReminder ...
-// defines a function that is used to generate message body text for rent reminders
 const generateRentReminder = (
   diffDays,
   upcommingDueDate,
@@ -405,8 +479,6 @@ This is an auto-generated email. Please do not reply to this email.
   };
 };
 
-// generateRentOverdueReminder ...
-// defines a function that is used to generate message body text for rent overdue reminders
 const generateRentOverdueReminder = (
   diffDays,
   upcommingDueDate,

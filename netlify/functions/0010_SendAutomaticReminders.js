@@ -38,19 +38,18 @@ export const handler = async (event) => {
 
     db = initializeFirebase(isDevEnv);
 
-    // Fetch all active tenants
-    const tenantSnapshots = await db
+    const activeTenantSnapshots = await db
       .collection("tenants")
       .where("isActive", "==", true)
       .get();
 
-    const totalTenants = tenantSnapshots.size;
+    const totalActiveTenants = activeTenantSnapshots.size;
     console.debug(
-      `Processing ${totalTenants} at ${dayjs()} for email notification via ARPS handler`,
+      `Processing ${totalActiveTenants} at ${dayjs()} for email notification via ARPS handler`,
     );
 
-    for (const tenantDocs of tenantSnapshots.docs) {
-      const tenant = tenantDocs.data();
+    for (const activeTenant of activeTenantSnapshots.docs) {
+      const tenant = activeTenant.data();
       const { propertyId, startDate, email } = tenant;
 
       if (!propertyId || !startDate || !email) {
@@ -75,7 +74,7 @@ export const handler = async (event) => {
 
         const autoRenewOn = tenant?.autoRenewDays;
         const reminders = ARPSReminderSettings.AutoRenewLeaseReminderDays;
-        // send notices at 7, 3 and on the day of autoRenew policy
+        // send notices at [7, 3, 0] days of autoRenew policy
         const shouldEmailLeaseOptions = [
           autoRenewOn,
           Math.abs(autoRenewOn + 7),
@@ -173,7 +172,7 @@ export const handler = async (event) => {
     return {
       statusCode: 200,
       headers: populateCorsHeaders(),
-      body: `Processed ${totalTenants} tenants, sent ${emailPromises.length} reminders.\n`,
+      body: `Processed ${totalActiveTenants} tenants, sent ${emailPromises.length} reminders.\n`,
     };
   } catch (error) {
     console.debug("Error sending reminders:", error);

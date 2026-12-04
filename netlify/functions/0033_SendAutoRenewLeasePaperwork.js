@@ -8,6 +8,7 @@
 import dayjs from "dayjs";
 
 import { Constants } from "./utils/constants";
+import { getLeaseEndDateWithParams } from "./utils/getLeaseEndDateWithParams";
 import {
   ARPSReminderSettings,
   initializeFirebase,
@@ -62,19 +63,22 @@ export const handler = async (event) => {
         break;
       }
 
-      const upcommingDueDate = dayjs().date(dayjs(startDate).date());
-      const diffDays = upcommingDueDate.diff(today, "day");
-
       const propertyDetails = await fetchPropertyDetails(propertyId, email);
 
       if (tenant?.isAutoRenewPolicySet) {
         console.debug(Constants.ARPSTenantAutoRenewPolicyDetected);
 
-        const reminders = ARPSReminderSettings.AutoRenewLeaseReminderDays;
-        const shouldEmailLeasePaperwork = [...reminders].includes(diffDays);
+        const { leaseEndDate, diffFromToday } = getLeaseEndDateWithParams(
+          tenant?.term || "12m",
+          tenant?.startDate,
+        );
 
-        if (shouldEmailLeasePaperwork) {
-          const savedLeasePaperwork = await fetchLeaseDocByPropertyCreatorId(
+        const shouldProcessLeasePaperwork = [
+          ...ARPSReminderSettings.AutoRenewLeaseReminderDays,
+        ].includes(diffFromToday);
+
+        if (shouldProcessLeasePaperwork) {
+          const savedLeasePaperwork = await fetchLeaseDocumentByCreatorId(
             propertyDetails?.createdBy,
           ).catch((err) =>
             console.debug(Constants.InvalidEsignDocumentFound, err),
@@ -141,7 +145,7 @@ const fetchPropertyDetails = async (propertyId, activeTenantEmail) => {
   return propertyDoc.data();
 };
 
-const fetchLeaseDocByPropertyCreatorId = async (creatorId) => {
+const fetchLeaseDocumentByCreatorId = async (creatorId) => {
   const esignSnapshots = await db
     .collection("esign")
     .where("createdBy", "==", creatorId)

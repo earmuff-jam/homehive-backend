@@ -21,7 +21,8 @@ export const Constants = {
   EmailFailedResponse: "Failed to send email.",
 
   // ARPS releted messages
-  ARPSMissingRequiredFields: "Missing fields for selected tenant. Skipping",
+  ARPSMissingRequiredFields:
+    "Missing required fields to process record. Skipping",
   ARPSRentRecordExists: "Found a matching rent record. Skipping",
   ARPSEmailServiceInvalidPropertyFound: "Invalid property details detected.",
   ARPSEmailServiceRequiredFieldsFound:

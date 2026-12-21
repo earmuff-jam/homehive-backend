@@ -1,20 +1,15 @@
 /**
  * File : 0010_SendAutomaticReminder.js
  *
- * This file is used to send automatic reminders via email
- * using Automatic Payment Reminder System (ARPS). Uses admin
- * rights and privilidges.
+ * This file is used to send automatic reminders via email using Automatic Payment Reminder System (ARPS). Requires admin rights.
  *
  * Must have feature flags enabled for this feature.
  */
 import dayjs from "dayjs";
 
-import { Constants } from "./utils/constants";
-import {
-  ARPSReminderSettings,
-  initializeFirebase,
-  populateCorsHeaders,
-} from "./utils/utils";
+import { ARPS_CONFIG, Constants } from "./utils/constants";
+import { getFirebaseConfig } from "./utils/getFirebaseConfig";
+import { populateCorsHeaders } from "./utils/populateCorsHeaders";
 
 let db;
 const isDevEnv = process.env.DEV_ENV === "true";
@@ -36,97 +31,79 @@ export const handler = async (event) => {
   try {
     const today = dayjs();
     const emailPromises = [];
-    const reminders = ARPSReminderSettings.RentReminderDays;
+    const rentReminderDays = ARPS_CONFIG.RentReminderDays;
 
-    db = initializeFirebase(isDevEnv);
+    db = getFirebaseConfig(isDevEnv);
 
-    // Fetch all active tenants
-    const tenantSnapshots = await db
+    const activeTenantSnapshots = await db
       .collection("tenants")
       .where("isActive", "==", true)
       .get();
 
-    const totalTenants = tenantSnapshots.size;
+    const totalActiveTenants = activeTenantSnapshots.size;
     console.debug(
-      `Processing ${totalTenants} at ${dayjs()} for email notification via ARPS handler`,
+      `Processing ${totalActiveTenants} at ${dayjs()} for reminders via ARPS handler`,
     );
 
-    for (const tenantDocs of tenantSnapshots.docs) {
-      const tenant = tenantDocs.data();
+    for (const activeTenant of activeTenantSnapshots.docs) {
+      const tenant = activeTenant.data();
       const { propertyId, startDate, email } = tenant;
 
       if (!propertyId || !startDate || !email) {
         console.debug(Constants.ARPSMissingRequiredFields);
-        break; // eat the exception; does not send notification
-      }
-
-      // prevent ARPS if tenant is in proration period
-      if (dayjs(startDate).isAfter(dayjs())) {
-        console.debug(Constants.ARPSTenantProrationPeriodMsg);
         break;
       }
 
-      const upcommingDueDate = dayjs().date(dayjs(startDate).date());
-      const diffDays = upcommingDueDate.diff(today, "day");
-
-      // doubles down as validation
       const propertyDetails = await fetchPropertyDetails(propertyId, email);
 
-      // allows to send lease renewal message to client
-      if (tenant?.isAutoRenewPolicySet) {
-        console.debug(Constants.ARPSTenantAutoRenewPolicyDetected);
-
-        const autoRenewOn = tenant?.autoRenewDays;
-        const reminders = ARPSReminderSettings.AutoRenewLeaseReminderDays;
-        const updatedReminders = [...reminders, autoRenewOn];
-        const shouldSendAutoRenewReminder = updatedReminders.includes(diffDays);
-
-        if (shouldSendAutoRenewReminder) {
-          console.debug(Constants.ARPSAutoRenewReminderInit);
-          await processEmailSvcForAutoRenew({
-            ...propertyDetails,
-            ...tenant,
-          }).catch((err) => console.debug(Constants.EmailFailedResponse, err));
-        }
+      // prevent ARPS if tenant is in proration period
+      if (dayjs(startDate).isAfter(today)) {
+        console.debug(Constants.ARPSTenantProrationPeriod);
+        break;
       }
 
-      const rentRecordExists = await rentRecordExistsFn(
+      // prevent ARPS if tenant has paid rent
+      const isRentPaid = await isCurrentMonthRentPaid(
         propertyId,
-        upcommingDueDate.format("MMMM"),
+        today.format("MMMM"),
       );
 
-      if (rentRecordExists) {
+      if (isRentPaid) {
         console.debug(Constants.ARPSRentRecordExists);
         continue;
       }
 
+      const tenantStartDateInDay = dayjs(startDate).date();
+      const tenantStartDayForCurrentMonth = dayjs().date(tenantStartDateInDay);
+      const diffDays = tenantStartDayForCurrentMonth.diff(today, "day");
+
       let subject, text;
-      if (reminders.includes(diffDays)) {
-        // send reminder on specific days
+      if (rentReminderDays?.includes(diffDays)) {
+        // email rental payment reminder on specific days
         console.debug(Constants.ARPSRentDueDetected);
-        const rentReminderData = generateRentReminder(
+        const reminder = populateRentReminderEmail(
           diffDays,
-          upcommingDueDate,
+          tenantStartDayForCurrentMonth,
           tenant,
           propertyDetails,
         );
-        subject = rentReminderData?.subject;
-        text = rentReminderData?.text;
+        subject = reminder?.subject;
+        text = reminder?.text;
       } else if (diffDays < 0) {
         // -ve diff days means its past due; send overdue reminder emails
         console.debug(Constants.ARPSRentOverDueDetected);
-        const rentOverdueReminderData = generateRentOverdueReminder(
+        const reminder = populateRentOverdueReminderEmail(
           diffDays,
-          upcommingDueDate,
+          tenantStartDayForCurrentMonth,
           tenant,
           propertyDetails,
         );
-        subject = rentOverdueReminderData?.subject;
-        text = rentOverdueReminderData?.text;
+        subject = reminder?.subject;
+        text = reminder?.text;
       }
 
       if (subject && text) {
-        console.debug(Constants.ARPSEmailServiceRequiredFieldsFound);
+        console.debug(Constants.ARPSProcessingEmailSvc);
         emailPromises.push(
           fetch(
             `${process.env.SITE_URL}/.netlify/functions/0001_SendCustomEmail`,
@@ -162,7 +139,7 @@ export const handler = async (event) => {
     return {
       statusCode: 200,
       headers: populateCorsHeaders(),
-      body: `Processed ${totalTenants} tenants, sent ${emailPromises.length} reminders.\n`,
+      body: `Processed ${totalActiveTenants} tenants, sent ${emailPromises.length} reminders.\n`,
     };
   } catch (error) {
     console.debug("Error sending reminders:", error);
@@ -174,10 +151,8 @@ export const handler = async (event) => {
   }
 };
 
-// fetchPropertyDetails ...
-// defines a custom handler function for specific ARPS requests only
 const fetchPropertyDetails = async (propertyId, activeTenantEmail) => {
-  const propertySnapshot = await db
+  const propertySnapshots = await db
     .collection("properties")
     .where("isDeleted", "==", false)
     .where("id", "==", propertyId)
@@ -185,7 +160,7 @@ const fetchPropertyDetails = async (propertyId, activeTenantEmail) => {
     .limit(1)
     .get();
 
-  const propertyDoc = propertySnapshot.docs[0];
+  const propertyDoc = propertySnapshots.docs[0];
   if (!propertyDoc) {
     console.debug(Constants.ARPSEmailServiceInvalidPropertyFound);
     throw new Error(Constants.ARPSEmailServiceInvalidPropertyFound);
@@ -193,10 +168,7 @@ const fetchPropertyDetails = async (propertyId, activeTenantEmail) => {
   return propertyDoc.data();
 };
 
-// rentRecordExistsFn ...
-// defines a function to verify if an existing rent record exists
-// by checking if this current month has been paid off
-const rentRecordExistsFn = async (propertyId, nextMonthStr) => {
+const isCurrentMonthRentPaid = async (propertyId, nextMonthStr) => {
   const rentSnapshot = await db
     .collection("rents")
     .where("propertyId", "==", propertyId)
@@ -220,89 +192,9 @@ const rentRecordExistsFn = async (propertyId, nextMonthStr) => {
   return false;
 };
 
-// processEmailSvcForAutoRenew ...
-// defines a function that is used to process data to the email service
-const processEmailSvcForAutoRenew = async (data) => {
-  const generatedMsg = generateMsgForAutoRenewLease(data);
-
-  const response = await fetch(
-    `${process.env.SITE_URL}/.netlify/functions/0001_SendCustomEmail`,
-    {
-      method: "POST",
-      headers: {
-        ...populateCorsHeaders(),
-        "x-api-key": IntegrationKey,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        to: data?.email,
-        subject: "Notice of Expiration and Lease Renewal",
-        text: generatedMsg,
-      }),
-    },
-  );
-
-  if (!response.ok) {
-    console.debug(
-      "unable to send email notification from stripe webhook handler.",
-    );
-    // eat the exception
-    return;
-  }
-};
-
-// generateMsgForAutoRenewLease ...
-// defines a function that is used to generate message body text based on the data.
-const generateMsgForAutoRenewLease = (data) => {
-  const unit = data?.term.endsWith("y") ? "year" : "month";
-  const leaseEndDate = dayjs(data?.startDate)
-    .add(parseInt(data?.term), unit)
-    .format("MM-DD-YYYY");
-
-  const responseDeadline = leaseEndDate.add(1, "M").format("MM-DD-YYYY");
-
-  const draftMessage = `
-To the current tenants residing at property ${data?.address},
-
-This letter is to inform you that your present rental residence at ${data?.address} is, as you may be aware, 
-subject to a lease that is set to expire on ${data?.endDate}.
-
-Please review the following renewal options, as stipulated in your existing lease agreement.
-
-● Semi-Annual Lease:
-
-If you choose to switch to a semi-annual lease, please be advised that the monthly rent will
-increase by ${data?.rentIncrement}. This option provides flexibility but comes with a higher
-monthly cost.
-
-● One-Year Lease Renewal:
-
-Opting for a one-year lease renewal will result in change of rent to ${Number(data?.rent) + Number(data.rentIncrement)}. 
-This fixed-term option offers stability and predictability for the upcoming year.
-
-Please carefully consider the above-mentioned terms and inform us of your decision by ${responseDeadline}. Please contact  
-the landlord at ${data?.emergencyContactNumber} or via email ${data?.ownerEmail} for any further queries.
-
-Please be advised that all other terms of your original rental agreement remain in effect.
-
-We value your tenancy and look forward to continuing our positive landlord-tenant
-relationship.
-
-Regards,
-ARPS Admin on behalf of ${data?.ownerEmail}
-
-This is an auto-generated email. Please do not reply to this email.
-
-`;
-
-  return draftMessage;
-};
-
-// generateRentReminder ...
-// defines a function that is used to generate message body text for rent reminders
-const generateRentReminder = (
+const populateRentReminderEmail = (
   diffDays,
-  upcommingDueDate,
+  tenantStartDayForCurrentMonth,
   tenant,
   propertyDetails,
 ) => {
@@ -314,7 +206,7 @@ const generateRentReminder = (
   const text = `
 Hi ${tenant?.email}, 
 
-This email serves as a reminder to let you know that your rent of $${propertyRent.toFixed(2)} is due on ${upcommingDueDate.format("MMMM D, YYYY")}.
+This email serves as a reminder to let you know that your rent of $${propertyRent.toFixed(2)} is due on ${tenantStartDayForCurrentMonth.format("MMMM D, YYYY")}.
 
 Please ensure payments are made as soon as possible.
 
@@ -335,11 +227,9 @@ This is an auto-generated email. Please do not reply to this email.
   };
 };
 
-// generateRentOverdueReminder ...
-// defines a function that is used to generate message body text for rent overdue reminders
-const generateRentOverdueReminder = (
+const populateRentOverdueReminderEmail = (
   diffDays,
-  upcommingDueDate,
+  tenantStartDayForCurrentMonth,
   tenant,
   propertyDetails,
 ) => {
@@ -351,7 +241,7 @@ const generateRentOverdueReminder = (
   const text = `
 Hi ${tenant?.email}, 
 
-This email serves as a reminder to let you know that your rent of $${propertyRent.toFixed(2)} was due on ${upcommingDueDate.format("MMMM D, YYYY")}. 
+This email serves as a reminder to let you know that your rent of $${propertyRent.toFixed(2)} was due on ${tenantStartDayForCurrentMonth.format("MMMM D, YYYY")}. 
 
 Please ensure payments are made as soon as possible.
 

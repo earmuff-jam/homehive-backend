@@ -4,12 +4,11 @@
  * Must have feature flags enabled for this feature.
  */
 import { Constants } from "./utils/constants";
-import { populateCorsHeaders, validateRequest } from "./utils/utils";
-import Stripe from "stripe";
+import { getStripeConfig } from "./utils/getStripeConfig";
+import { populateCorsHeaders } from "./utils/populateCorsHeaders";
+import { validateRequest } from "./utils/validateRequest";
 
-const stripe = new Stripe(process.env.STRIPE_SECRET_KEY, {
-  apiVersion: process.env.STRIPE_API_VERSION,
-});
+const stripe = getStripeConfig();
 
 export const handler = async (event) => {
   const isValidRequest = validateRequest(event.headers["x-api-key"]);

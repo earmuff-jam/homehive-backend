@@ -1,19 +1,17 @@
 /**
  * File : 0030_PurchaseEsignToken.js
  *
- * This file is used to purchase token for electronic signature application. The created tokens
- * are non refundable and are used only for electronic signatures.
+ * This file is used to purchase token for electronic signature application. The created tokens are non refundable and are used only for electronic signatures.
  *
  * Must have feature flags enabled
  */
-import { Constants } from "./utils/constants";
 import {
-  ETSSEventType,
-  EsignTokenPriceInCreditLabelMap,
-  EsignTokenPriceMap,
-  populateCorsHeaders,
-  validateRequest,
-} from "./utils/utils";
+  Constants,
+  ESIGN_TOKEN_CONFIG,
+  ETSS_EVENT_TYPE,
+} from "./utils/constants";
+import { populateCorsHeaders } from "./utils/populateCorsHeaders";
+import { validateRequest } from "./utils/validateRequest";
 import Stripe from "stripe";
 
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY, {
@@ -47,7 +45,7 @@ export const handler = async (event) => {
       !userId ||
       !email ||
       !label ||
-      !Object.keys(EsignTokenPriceMap).includes(value)
+      !Object.keys(ESIGN_TOKEN_CONFIG.EsignTokenPriceMap).includes(value)
     ) {
       console.debug(Constants.MethodNotAuthorized);
       return {
@@ -57,8 +55,8 @@ export const handler = async (event) => {
       };
     }
 
-    const derievedPurchaseCost = EsignTokenPriceMap[value];
-    const derievedPurchaseTokens = EsignTokenPriceInCreditLabelMap[value];
+    const derievedPurchaseCost = ESIGN_TOKEN_CONFIG.EsignTokenPriceMap[value];
+    const derievedPurchaseTokens = ESIGN_TOKEN_CONFIG.EsignCreditLabel[value];
 
     const session = await stripe.checkout.sessions.create({
       payment_method_types: ["card"],
@@ -81,7 +79,7 @@ export const handler = async (event) => {
         label,
         tokens: derievedPurchaseTokens,
         derievedPurchaseCost, // in dollar amt
-        eventType: ETSSEventType,
+        eventType: ETSS_EVENT_TYPE,
       },
       success_url:
         process.env.BASE_SERVICE_URL +

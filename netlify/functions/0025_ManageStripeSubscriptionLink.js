@@ -5,7 +5,8 @@
  * for Rent App.
  */
 import { Constants } from "./utils/constants";
-import { populateCorsHeaders, validateRequest } from "./utils/utils";
+import { populateCorsHeaders } from "./utils/populateCorsHeaders";
+import { validateRequest } from "./utils/validateRequest";
 import Stripe from "stripe";
 
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY, {

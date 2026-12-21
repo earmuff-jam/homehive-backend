@@ -1,26 +1,47 @@
 /**
  * File : 0011_fetch_stripe_webhook.js
  *
- * This file is used to fetch data from stripe when the event loop
- * is completed in stripe. Supports subscription and rental payment from
- * tenant to property owner via the button "Pay Rent" under Tenant view
- * in Rent App
+ * This file is used to fetch data from stripe when the event loop is completed in stripe. Supports subscription and rental payment from tenant to property owner via the button "Pay Rent" under Tenant view in Rent App
  *
- * Must have feature flags enabled for this feature.
  */
 import dayjs from "dayjs";
 
-import { Constants } from "./utils/constants";
 import {
-  ETSSEventType,
-  RentAppSubscriptionStatusEnumValues,
-  StripeOnetimePaymentEnumValue,
-  StripeWebhookEnumValues,
-  populateCorsHeaders,
-} from "./utils/utils";
-import Stripe from "stripe";
+  Constants,
+  ETSS_EVENT_TYPE,
+  STRIPE_ONETIME_PAYMENT_TYPE,
+} from "./utils/constants";
+import { getStripeConfig } from "./utils/getStripeConfig";
+import { populateCorsHeaders } from "./utils/populateCorsHeaders";
 
-const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
+const stripe = getStripeConfig();
+
+const RENTX_SUBSCRIPTION_STATUS = {
+  SubscriptionInit: "created", // initialized, payment not made
+  SubscriptionActive: "active", // active, g2g
+  SubscriptionPastDue: "past_due", // active, payment due
+  SubscriptionPaymentUpdateIssued: "update_issued", // active payment, customer attempted to change payment
+  SubscriptionPaymentComplete: "completed", // inactive, but payment made; happens for bank transfer
+  SubscriptionCancelled: "cancelled", // customer no longer requires / wants subscription
+};
+
+const STRIPE_WEBHOOK_TYPES = {
+  CustomerSubscriptionUpdated: "customer.subscription.updated",
+  CustomerSubscriptionCreated: "customer.subscription.created",
+  PaymentIntentCreated: "payment_intent.created",
+  PaymentIntentProcessing: "payment_intent.processing",
+  PaymentIntentSucceeded: "payment_intent.succeeded",
+  CheckoutSessionCompleted: "checkout.session.completed",
+  CheckoutSessionAsyncPaymentSucceeded:
+    "checkout.session.async_payment_succeeded",
+  CheckoutSessionAsyncPaymentFailed: "checkout.session.async_payment_failed",
+  InvoicePaymentSucceeded: "invoice.payment_succeeded",
+  InvoicePaymentFailed: "invoice.payment_failed",
+  ChargeFailed: "charge.failed",
+  ChargePending: "charge.pending",
+  ChargeSucceeded: "charge.succeeded",
+  ChargeUpdated: "charge.updated",
+};
 
 export const handler = async (event) => {
   const sig = event.headers["stripe-signature"];
@@ -61,14 +82,13 @@ export const handler = async (event) => {
 const handleStripeEventChargeCodes = async (type, data) => {
   switch (type) {
     // Subscription Intents
-    case StripeWebhookEnumValues.CustomerSubscriptionCreated: {
+    case STRIPE_WEBHOOK_TYPES.CustomerSubscriptionCreated: {
       console.debug(Constants.SubscriptionCreatedSuccessMsg);
       const subscriptionItem = data?.items.data[0];
       await processSubscriptionData(type, {
         stripeSubscriptionId: data?.id,
         subscriptionAmount: subscriptionItem?.plan?.amount,
-        subscriptionStatus:
-          RentAppSubscriptionStatusEnumValues.SubscriptionInit,
+        subscriptionStatus: RENTX_SUBSCRIPTION_STATUS.SubscriptionInit,
         stripeInvoiceId: "", // display intent
         stripeCustomerId: data.customer,
         stripeCustomerEmail: "", // display intent
@@ -81,7 +101,7 @@ const handleStripeEventChargeCodes = async (type, data) => {
     // this is by stripe design. does not affect structural change
     // for subscription handler. no subscriptionStatus enum value
     // since we retain validity till payment completion
-    case StripeWebhookEnumValues.CustomerSubscriptionUpdated: {
+    case STRIPE_WEBHOOK_TYPES.CustomerSubscriptionUpdated: {
       console.debug(Constants.SubscriptionUpdatedSuccessMsg);
 
       const subsItem = data?.items.data[0];
@@ -99,8 +119,7 @@ const handleStripeEventChargeCodes = async (type, data) => {
         await processSubscriptionData(type, {
           stripeSubscriptionId: data?.id,
           subscriptionAmount: subsItem?.plan?.amount,
-          subscriptionStatus:
-            RentAppSubscriptionStatusEnumValues.SubscriptionCancelled,
+          subscriptionStatus: RENTX_SUBSCRIPTION_STATUS.SubscriptionCancelled,
           stripeLatestInvoiceId: data?.latest_invoice, // displays the last invoice
           stripeCustomerId: data.customer,
           markedDeletedOn: dayjs().toISOString(),
@@ -123,7 +142,7 @@ const handleStripeEventChargeCodes = async (type, data) => {
     }
 
     // Checkout Session events
-    case StripeWebhookEnumValues.CheckoutSessionCompleted:
+    case STRIPE_WEBHOOK_TYPES.CheckoutSessionCompleted:
       if (data?.payment_status === Constants.StripePaymentStatusCompleted) {
         // Only process if paid immediately (card payments)
         console.debug(Constants.StripeCheckoutSessionCompleted);
@@ -134,21 +153,21 @@ const handleStripeEventChargeCodes = async (type, data) => {
       }
       break;
 
-    case StripeWebhookEnumValues.CheckoutSessionAsyncPaymentSucceeded:
+    case STRIPE_WEBHOOK_TYPES.CheckoutSessionAsyncPaymentSucceeded:
       console.debug(Constants.StripeCheckoutSessionAsyncPaymentSucceeded);
       await processVariousCheckoutSessions(type, data);
 
       break;
 
-    case StripeWebhookEnumValues.CheckoutSessionAsyncPaymentFailed:
+    case STRIPE_WEBHOOK_TYPES.CheckoutSessionAsyncPaymentFailed:
       console.debug(Constants.StripeCheckoutSessionAsyncPaymentFailed);
       await processVariousCheckoutSessions(type, data);
 
       break;
 
     // Invoice intents; after payments workflow
-    case StripeWebhookEnumValues.InvoicePaymentSucceeded:
-      // only webhook that can setup stripe subscription; suggested by Stripe
+    case STRIPE_WEBHOOK_TYPES.InvoicePaymentSucceeded:
+      // only webhook that can setup stripe subscription
       console.debug(Constants.SubscriptionPaymentSuccessMsg);
       await processSubscriptionData(type, {
         stripeSubscriptionId: data?.parent?.subscription_details?.subscription,
@@ -165,14 +184,13 @@ const handleStripeEventChargeCodes = async (type, data) => {
 
       break;
 
-    case StripeWebhookEnumValues.InvoicePaymentFailed:
+    case STRIPE_WEBHOOK_TYPES.InvoicePaymentFailed:
       console.debug(Constants.SubscriptionPaymentErrorMsg);
 
       await processSubscriptionData(type, {
         stripeCustomerId: data.customer,
         stripeSubscriptionId: data.subscription,
-        subscriptionStatus:
-          RentAppSubscriptionStatusEnumValues.SubscriptionPastDue,
+        subscriptionStatus: RENTX_SUBSCRIPTION_STATUS.SubscriptionPastDue,
         updatedOn: dayjs().toISOString(),
       });
 
@@ -204,7 +222,7 @@ const processVariousCheckoutSessions = async (type, data) => {
       stripeCustomerEmail: data.metadata?.customer_email,
     });
   } else {
-    const isETSSPurchase = data?.metadata?.eventType === ETSSEventType;
+    const isETSSPurchase = data?.metadata?.eventType === ETSS_EVENT_TYPE;
     if (isETSSPurchase) {
       console.debug(Constants.StripeCheckoutSessionETSSPaymentMode);
       await processETSSPurchaseData(type, data);
@@ -279,7 +297,7 @@ const processRentalPaymentsData = async (stripeEventType, data) => {
       } = metadata;
 
       const stripePaymentIntentID = data?.payment_intent;
-      if (customEventType === StripeOnetimePaymentEnumValue) {
+      if (customEventType === STRIPE_ONETIME_PAYMENT_TYPE) {
         console.debug(Constants.StripeOneTimePaymentInit, customEventType);
         // demonstrates one time payment made by tenant to property owner
         const draftData = {

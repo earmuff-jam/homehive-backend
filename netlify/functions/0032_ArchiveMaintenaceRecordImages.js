@@ -1,22 +1,16 @@
 /**
  * File : 0032_ArchiveMaintenaceRecordImages.js
  *
- * This file is used to perform cleanup for all existing images associated to
- * a selected UUID. When the UUID is passed in and the time limit of 90 days
- * is reached from the last time the item was updated, the images are automatically
- * put up for cleanup.
+ * This file is used to perform cleanup for all existing images associated to a selected UUID. When the UUID is passed in and the time limit of 90 days is reached from the last time the item was updated, the images are automatically put up for cleanup.
  *
  * Must have feature flags enabled
  */
 import dayjs from "dayjs";
 
-import { Constants } from "./utils/constants";
-import {
-  ARPSReminderSettings,
-  initializeFirebase,
-  initializeFirebaseStorage,
-  populateCorsHeaders,
-} from "./utils/utils";
+import { ARPS_CONFIG, Constants, GLOBAL_CONSTANTS } from "./utils/constants";
+import { getFirebaseConfig } from "./utils/getFirebaseConfig";
+import { initializeFirebaseStorage } from "./utils/getFirebaseStorage";
+import { populateCorsHeaders } from "./utils/populateCorsHeaders";
 
 let db;
 let storageBucket;
@@ -40,9 +34,9 @@ export const handler = async (event) => {
     const today = dayjs();
     const emailPromises = [];
     const archivedMaintenanceIDs = [];
-    const autoCleanupDays = ARPSReminderSettings.AutoImageCleanupDays;
+    const autoCleanupDays = ARPS_CONFIG.AutoImageCleanupDays;
 
-    db = initializeFirebase(isDevEnv);
+    db = getFirebaseConfig(isDevEnv);
     storageBucket = initializeFirebaseStorage(); // run after firebase init
 
     const maintenanceRecordsSnapshots =
@@ -146,7 +140,7 @@ const updateArchivedMaintenanceRecords = async (
     try {
       const updatedMaintenanceDocs = {
         isImagesArchived: true,
-        updatedBy: Constants.ARPSAdminSystemUpdator,
+        updatedBy: GLOBAL_CONSTANTS.ARPSAdminSystemUpdator,
         updatedOn: dayjs().toISOString(),
       };
 

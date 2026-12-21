@@ -6,30 +6,66 @@
  * automatic process that uses the webhook workflow to update
  * the firestore database
  *
- * Must have feature flags enabled for this feature.
  */
 import dayjs from "dayjs";
 
-import { Constants } from "./utils/constants";
-import {
-  StripeOnetimePaymentEnumValue,
-  initializeFirebase,
-  populateCorsHeaders,
-} from "./utils/utils";
+import { Constants, STRIPE_ONETIME_PAYMENT_TYPE } from "./utils/constants";
+import { getFirebaseConfig } from "./utils/getFirebaseConfig";
+import { populateCorsHeaders } from "./utils/populateCorsHeaders";
+import { processEmailSvc } from "./utils/processEmailSvc";
 
 const isDevEnv = process.env.DEV_ENV === "true";
-const IntegrationKey = process.env.INTEGRATION_KEY;
+
+const populateEmailMsg = (isOnetimePayment, data) => {
+  if (isOnetimePayment) {
+    return {
+      text: `
+Hi there,
+      
+  Attached is your notification of payment.
+
+      Payment Date: ${dayjs().format("DD-MM-YYYY")}
+      Payment Amount: $${data?.rentAmount}
+      Current payment status: ${data?.status}
+
+Thank you,
+
+This is an auto-generated email. Please do not reply to this email.
+      `,
+      subject: "Notification of payment attached.",
+    };
+  } else {
+    return {
+      text: `
+Hi there,
+      
+  Attached is your notification of payment.
+
+      Rent Month: ${data?.rentMonth}
+      Rent Amount: $${data?.rentAmount}
+      Additional Charges: $${data?.additionalCharges}
+      Initial Late Fee: $${data?.initialLateFee}
+      Daily Late Fee: $${data?.dailyLateFee}
+
+
+      Current payment status: ${data?.status}
+
+Thank you,
+
+This is an auto-generated email. Please do not reply to this email.
+      `,
+      subject: "Notification of payment attached.",
+    };
+  }
+};
 
 export const handler = async (event) => {
   try {
-    // if the "createdBy" column exists, we assume that the webhook request
-    // contained metadata which needs to be stored and processed differently.
-    // this allows us to have idempotency over rental payments that are marked
-    // as complete vs payments that are not fully completed.
+    // If the "createdBy" column exists, we assume that the webhook request contained metadata which needs to be stored and processed differently. This allows us to have idempotency over rental payments that are marked as complete vs payments that are not fully completed.
     const data = JSON.parse(event.body);
     const containsMetadata = Boolean(data?.createdBy);
     const isOnetimePayment =
-      data?.customEventType === StripeOnetimePaymentEnumValue;
+      data?.customEventType === STRIPE_ONETIME_PAYMENT_TYPE;
 
     const draftCollection = "rents";
     console.debug(Constants.StripeSelectedCollectionInit);
@@ -37,7 +73,7 @@ export const handler = async (event) => {
       console.debug(Constants.StripeUpdateSelectedCollection);
     }
 
-    const db = initializeFirebase(isDevEnv);
+    const db = getFirebaseConfig(isDevEnv);
     const docRef = db
       .collection(draftCollection)
       .doc(data.stripePaymentIntentID);
@@ -50,73 +86,12 @@ export const handler = async (event) => {
       await docRef.set(data, { merge: true });
     }
 
-    // send email for payment notification from clients
-    if (containsMetadata) {
-      console.debug(Constants.ARPSMetadataFoundMessage);
-      const subject = "Notification of payment attached.";
-
-      let text = "";
-      if (isOnetimePayment) {
-        text = `
-      Hi there,
-      
-      Attached is your notification of payment.
-
-      Payment Date: ${dayjs().format("DD-MM-YYYY")}
-      Payment Amount: $${data?.rentAmount}
-
-      Current payment status: ${data?.status}
-
-      Thank you,
-
-      This is an auto-generated email. Please do not reply to this email.
-      `;
-      } else {
-        text = `
-      Hi there,
-      
-      Attached is your notification of payment.
-
-      Rent Month: ${data?.rentMonth}
-      Rent Amount: $${data?.rentAmount}
-      Additional Charges: $${data?.additionalCharges}
-      Initial Late Fee: $${data?.initialLateFee}
-      Daily Late Fee: $${data?.dailyLateFee}
-
-
-      Current payment status: ${data?.status}
-
-      Thank you,
-
-      This is an auto-generated email. Please do not reply to this email.
-      `;
-      }
-
-      const response = await fetch(
-        `${process.env.SITE_URL}/.netlify/functions/0001_SendCustomEmail`,
-        {
-          method: "POST",
-          headers: {
-            ...populateCorsHeaders(),
-            "x-api-key": IntegrationKey,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            to: data?.tenantEmail,
-            subject,
-            text,
-          }),
-        },
-      );
-
-      if (!response.ok) {
-        console.debug(
-          "unable to send email notification from stripe webhook handler.",
-        );
-        // eat the exception
-        return;
-      }
-    }
+    const { subject, text } = populateEmailMsg(isOnetimePayment, data);
+    await processEmailSvc({
+      toEmail: data?.tenantEmail,
+      subject: subject,
+      bodyMsgText: text,
+    });
 
     return {
       statusCode: 200,
@@ -127,7 +102,7 @@ export const handler = async (event) => {
       body: JSON.stringify({ success: true, id: docRef.id }),
     };
   } catch (err) {
-    console.debug(Constants.ARPSWebhookHandlerFailed, err);
+    console.debug(Constants.StripeWebhookHandlerError, err);
 
     return {
       statusCode: 500,
@@ -135,7 +110,7 @@ export const handler = async (event) => {
         ...populateCorsHeaders(),
         "Content-Type": "application/json",
       },
-      body: Constants.ARPSWebhookHandlerFailed,
+      body: Constants.StripeWebhookHandlerError,
     };
   }
 };

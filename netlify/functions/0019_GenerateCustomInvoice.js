@@ -5,12 +5,42 @@
 import dayjs from "dayjs";
 
 import { Constants } from "./utils/constants";
-import {
-  DefaultInvoiceStatusOptions,
-  populateCorsHeaders,
-  validateRequest,
-} from "./utils/utils";
+import { populateCorsHeaders } from "./utils/populateCorsHeaders";
+import { validateRequest } from "./utils/validateRequest";
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
+
+const INVOICE_STATUS_OPTIONS = [
+  {
+    id: 1,
+    label: "Paid",
+    textColor: rgb(0, 0, 0), // black
+    borderColor: rgb(0.94, 0.27, 0.27),
+  },
+  {
+    id: 2,
+    label: "Draft",
+    textColor: rgb(1, 1, 1),
+    borderColor: rgb(0.94, 0.27, 0.27),
+  },
+  {
+    id: 3,
+    label: "Overdue",
+    textColor: rgb(1, 1, 1),
+    borderColor: rgb(0.94, 0.27, 0.27), // red
+  },
+  {
+    id: 4,
+    label: "Cancelled",
+    textColor: rgb(1, 1, 1),
+    borderColor: rgb(0.94, 0.27, 0.27),
+  },
+  {
+    id: 5,
+    label: "None",
+    textColor: rgb(1, 1, 1),
+    borderColor: rgb(1, 1, 1),
+  },
+];
 
 export const handler = async (event) => {
   const isValidRequest = validateRequest(event.headers["x-api-key"]);
@@ -42,16 +72,17 @@ export const handler = async (event) => {
     const payload = JSON.parse(event.body);
 
     if (!payload || !payload.title) {
+      console.debug(Constants.MissingRequiredFields);
       return {
         statusCode: 400,
         headers: populateCorsHeaders(),
         body: JSON.stringify({
-          error: "Missing required fields in request body",
+          error: Constants.MissingRequiredFields,
         }),
       };
     }
 
-    // ---- Create PDF ----
+    // create PDF doc
     const pdfDoc = await PDFDocument.create();
     const page = pdfDoc.addPage([600, 800]); // Width x Height
 
@@ -188,9 +219,9 @@ export const handler = async (event) => {
 
     // invoice status
     const draftInvoiceStatus =
-      DefaultInvoiceStatusOptions.find(
+      INVOICE_STATUS_OPTIONS.find(
         (option) => option.label === payload.invoiceStatus.label,
-      ) || DefaultInvoiceStatusOptions[5];
+      ) || INVOICE_STATUS_OPTIONS[5];
 
     drawTextBox({
       page,

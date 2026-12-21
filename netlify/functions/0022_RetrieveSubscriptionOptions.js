@@ -5,21 +5,12 @@
  *
  * Must have feature flags enabled for this feature.
  */
-import { Constants } from "./utils/constants";
-import { populateCorsHeaders, validateRequest } from "./utils/utils";
-import Stripe from "stripe";
+import { APP_SUBSCRIPTION_TYPES, Constants } from "./utils/constants";
+import { getStripeConfig } from "./utils/getStripeConfig";
+import { populateCorsHeaders } from "./utils/populateCorsHeaders";
+import { validateRequest } from "./utils/validateRequest";
 
-const stripe = new Stripe(process.env.STRIPE_SECRET_KEY, {
-  apiVersion: process.env.STRIPE_API_VERSION,
-});
-
-// AllowedProductNamesForSubscription ...
-// defines an array of titles used to retrieve specific products
-const AllowedProductNamesForSubscription = [
-  "Monthly Starter Plan",
-  "Monthly Professional Plan",
-  "Monthly Enterprise Plan",
-];
+const stripe = getStripeConfig();
 
 export const handler = async (event) => {
   const isValidRequest = validateRequest(event.headers["x-api-key"]);
@@ -42,7 +33,7 @@ export const handler = async (event) => {
   }
 
   try {
-    console.debug("retrieving list of subscription plans with recurring theme");
+    console.debug(Constants.SubscriptionListInit);
     const prices = await stripe.prices.list({
       active: true,
       type: "recurring",
@@ -53,7 +44,9 @@ export const handler = async (event) => {
       .filter(
         (price) =>
           price.product.active &&
-          AllowedProductNamesForSubscription.includes(price.product.name),
+          Object.values(APP_SUBSCRIPTION_TYPES.Monthly).includes(
+            price.product.name,
+          ),
       )
       .map((price) => ({
         productId: price.product.id,
@@ -70,7 +63,7 @@ export const handler = async (event) => {
       body: JSON.stringify(plans),
     };
   } catch (err) {
-    console.debug("Unable to retrieve subscription options. Error: ", err);
+    console.debug(Constants.SubscriptionListError, err);
     return {
       statusCode: 500,
       body: JSON.stringify({ error: err.message }),

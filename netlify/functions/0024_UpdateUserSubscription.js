@@ -5,17 +5,45 @@
  * over the course of time. This function is responsible to update user subscription.
  * Must have feature flags enabled for this feature.
  */
-import { Constants } from "./utils/constants";
-import {
-  Role,
-  generateSubscriptionMessageNotification,
-  initializeFirebase,
-  populateCorsHeaders,
-  sanitizeApiFields,
-} from "./utils/utils";
+import { APP_ROLES, Constants } from "./utils/constants";
+import { getFirebaseConfig } from "./utils/getFirebaseConfig";
+import { sanitizeApiFields } from "./utils/getSantizedApiFields";
+import { populateCorsHeaders } from "./utils/populateCorsHeaders";
+import { processEmailSvc } from "./utils/processEmailSvc";
 
 const isDevEnv = process.env.DEV_ENV === "true";
-const IntegrationKey = process.env.INTEGRATION_KEY;
+
+export const populateEmailMsg = (productName, productCost) => {
+  if (!productName || !productCost) {
+    console.debug(Constants.MissingRequiredFields);
+    return {
+      subject: "",
+      text: "",
+    };
+  }
+
+  const draftText = `
+  Hi there,
+  
+  Attached is your notification of payment for Rent App with Earmuffjam LLC. 
+  
+  Please ensure that all information is valid and correct.
+
+  Subscription Term: ${productName}
+  Subscription Cost (per month): $${productCost}
+
+  Please note that some transaction take couple of days to process fully.
+
+  Thank you,
+  
+  This is an auto-generated email. Please do not reply to this email.
+  `;
+
+  return {
+    subject: "Subscription Notification for Rent App",
+    text: draftText,
+  };
+};
 
 export const handler = async (event) => {
   try {
@@ -45,7 +73,7 @@ export const handler = async (event) => {
 
     const sanitizedSubscriptionData = sanitizeApiFields(draftSubscriptionData);
 
-    const db = initializeFirebase(isDevEnv);
+    const db = getFirebaseConfig(isDevEnv);
     const shouldPublishEmailNotification = isDevEnv
       ? false
       : ["invoice.payment_failed", "checkout.session.completed"].includes(
@@ -78,50 +106,25 @@ export const handler = async (event) => {
         const userDoc = snapshot.docs[0];
         const userData = userDoc.data();
 
-        if (userData.role !== Role.Owner) {
+        if (userData.role !== APP_ROLES.Owner) {
           // update ROLE if user has valid subscription for property
-          await userDoc.ref.update({ role: Role.Owner });
+          await userDoc.ref.update({ role: APP_ROLES.Owner });
           console.debug("Updated existing user with proper user access.");
         }
       }
     }
 
     if (shouldPublishEmailNotification) {
-      // send email notification here
-      const { subject, text } = generateSubscriptionMessageNotification(
+      const { subject, text } = populateEmailMsg(
         sanitizedSubscriptionData?.subscriptionProductName,
         sanitizedSubscriptionData?.subscriptionAmount,
       );
 
-      const response = await fetch(
-        `${process.env.SITE_URL}/.netlify/functions/0001_SendCustomEmail`,
-        {
-          method: "POST",
-          headers: {
-            ...populateCorsHeaders(),
-            "x-api-key": IntegrationKey,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            to: sanitizedSubscriptionData?.stripeCustomerEmail,
-            subject,
-            text,
-          }),
-        },
-      );
-
-      if (!response.ok) {
-        console.debug(Constants.FailedToSendEmailNotification);
-        // eat the exception
-        return {
-          statusCode: 500,
-          headers: {
-            ...populateCorsHeaders(),
-            "Content-Type": "application/json",
-          },
-          body: Constants.FailedToSendEmailNotification,
-        };
-      }
+      await processEmailSvc({
+        toEmail: sanitizedSubscriptionData?.stripeCustomerEmail,
+        subject: subject,
+        bodyMsgText: text,
+      });
     }
 
     return {

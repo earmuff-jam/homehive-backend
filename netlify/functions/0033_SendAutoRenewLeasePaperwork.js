@@ -9,7 +9,10 @@
 import dayjs from "dayjs";
 
 import { ARPS_CONFIG, Constants } from "./utils/constants";
+import { getEditablePDFData } from "./utils/getEditablePdfData";
+import getFinalFormData from "./utils/getFinalFormData";
 import { getFirebaseConfig } from "./utils/getFirebaseConfig";
+import { initializeFirebaseStorage } from "./utils/getFirebaseStorage";
 import { populateCorsHeaders } from "./utils/populateCorsHeaders";
 import { processEmailSvc } from "./utils/processEmailSvc";
 
@@ -100,17 +103,21 @@ export const handler = async (event) => {
         }
 
         if (tenant?.autoRenewDays === diffDays) {
-          // send actual lease paperwork
-          const savedLeasePaperwork = await fetchLeaseDocByPropertyCreatorId(
+          const esignMetadata = await fetchEsignMetadata(
             propertyDetails?.createdBy,
+            propertyDetails?.id,
           ).catch((err) =>
             console.debug(Constants.ARPSInvalidEsignMetadataFound, err),
           );
 
+          if (!esignMetadata?.fileId) {
+            throw new Error(Constants.ARPSEsignDocumentNotFound);
+          }
+
           // only get firebase storage if everything is correct
           storageBucket = initializeFirebaseStorage();
-          const savedLeasePdfDocument = await fetchLeasePdfDocument(
-            savedLeasePaperwork?.fileId,
+          const pdfDoc = await fetchEsignPdfDoc(
+            esignMetadata?.fileId,
             propertyDetails?.createdBy,
             storageBucket,
           ).catch((err) =>
@@ -122,8 +129,8 @@ export const handler = async (event) => {
           await processLeasePdfRenewal({
             tenantDetails: tenant,
             propertyDetails: propertyDetails,
-            esignDetails: savedLeasePaperwork,
-            pdfDocument: savedLeasePdfDocument,
+            esignDetails: esignMetadata,
+            pdfDoc: pdfDoc,
           }).catch((err) =>
             console.debug(Constants.ARPSEsignLeaseDocError, err),
           );
@@ -175,10 +182,11 @@ const fetchPropertyDetails = async (propertyId, activeTenantEmail) => {
   return propertyDoc.data();
 };
 
-const fetchLeaseDocByPropertyCreatorId = async (creatorId) => {
+const fetchEsignMetadata = async (creatorId, propertyId) => {
   const esignSnapshots = await db
     .collection("esign")
     .where("createdBy", "==", creatorId)
+    .where("propertyId", "==", propertyId)
     .orderBy("createdAt", "desc")
     .limit(1)
     .get();
@@ -191,42 +199,82 @@ const fetchLeaseDocByPropertyCreatorId = async (creatorId) => {
   return esignDoc.data();
 };
 
-const fetchLeasePdfDocument = async (fileId, creatorId, storageBucket) => {
+const fetchEsignPdfDoc = async (fileId, creatorId, storageBucket) => {
   const filePath = `esign/${creatorId}/documents/${fileId}`;
   const [fileBuffer] = await storageBucket.file(filePath).download();
 
   return fileBuffer;
 };
 
-const processLeasePdfRenewal = async ({ esignDetails, pdfDocument }) => {
+const processLeasePdfRenewal = async ({
+  esignDetails,
+  pdfDoc,
+  propertyDetails,
+}) => {
   try {
-    const populatedPdfDoc = populateLeasePdfDoc({
-      esignDetails: esignDetails,
-      pdfDocument: pdfDocument,
+    const formData = await populateLeasePdfDoc({
+      esignDetails,
+      pdfDoc,
+      propertyDetails,
     });
+
+    if (!formData) return;
+
     const leaseNotificationResp = await fetch(
       `${process.env.SITE_URL}/.netlify/functions/0029_SendPreparedEsignDocument`,
       {
         method: "POST",
         headers: {
-          ...populateCorsHeaders(),
           "x-api-key": IntegrationKey,
         },
-        body: populatedPdfDoc,
+        body: formData,
       },
     );
 
-    return {
-      statusCode: leaseNotificationResp.status,
-      body: "200 Ok",
-    };
+    if (!leaseNotificationResp.ok) {
+      throw new Error(
+        `Unable to send lease paperwork: ${leaseNotificationResp.status}`,
+      );
+    }
+
+    return leaseNotificationResp;
   } catch (err) {
-    throw new Error(err);
+    console.debug("Unable to process lease renewal.", err);
+    throw err;
   }
 };
 
-const populateLeasePdfDoc = ({ esignDetails, pdfDocument }) => {
-  console.log(esignDetails);
+const populateLeasePdfDoc = async ({
+  esignDetails,
+  pdfDoc: originalPdf,
+  propertyDetails,
+}) => {
+  const {
+    pdfDoc,
+    form,
+    formBytes: populatedEsignDocument,
+  } = await getEditablePDFData(originalPdf, esignDetails.pdfFormFields);
+
+  if (!populatedEsignDocument || !form) return null;
+
+  try {
+    form.flatten();
+  } catch (err) {
+    console.debug("Unable to flatten form.", err);
+    throw new Error(err);
+  }
+
+  const finalBytes = await pdfDoc.save();
+
+  return getFinalFormData(
+    finalBytes,
+    esignDetails.signatureBoxes,
+    esignDetails.signers,
+    {
+      uid: esignDetails.userId,
+      email: propertyDetails.ownerEmail,
+    },
+  );
 };
 
 const populateEmailMessageForLeaseOptions = ({
@@ -239,11 +287,8 @@ const populateEmailMessageForLeaseOptions = ({
   ownerEmail,
 }) => {
   const unit = rentalTerm.endsWith("y") ? "year" : "month";
-  const leaseEndDate = dayjs(rentalStartDate)
-    .add(parseInt(rentalTerm), unit)
-    .format("MM-DD-YYYY");
-
-  const responseDeadline = leaseEndDate.add(1, "M").format("MM-DD-YYYY");
+  const leaseEndDate = dayjs(rentalStartDate).add(parseInt(rentalTerm), unit);
+  const responseDeadline = leaseEndDate.add(1, "month").format("MM-DD-YYYY");
 
   const draftMessage = `
 To the current tenants residing at property ${propertyAddress},
